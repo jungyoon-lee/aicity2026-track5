@@ -1,10 +1,102 @@
-# Cosmos3-Super LoRA, iteration 1,680 — AI City Challenge 2026 Track 5
+<div align="center">
 
-Traffic-video future prediction using a generation-path LoRA adapter for
-NVIDIA Cosmos3-Super. The submitted archive scored 76.0385 and ranked second
-on the post-deadline Public leaderboard (checked July 23, 2026).
+# Generative Traffic Video Forecasting with Paired Future Descriptions via Parameter-Efficient World Model Adaptation
 
-## Layout
+[Jungyoon Lee](https://jungyoon-lee.github.io/), [Doeon Kim](https://kimdoeon.github.io/), [Seong-heum Kim](https://scholar.google.com/citations?user=Hw6lYIcAAAAJ)<br>
+Soongsil University
+
+[ECCV 2026 Workshop](https://www.aicitychallenge.org/2026-workshop/) · AI City Challenge 2026, Track 5 · Oral · Runner-up
+
+[AI City Challenge](https://www.aicitychallenge.org/) · [Track 5](https://www.aicitychallenge.org/2026-track5/) · [Weights](model/) · [Citation](#citation)
+
+</div>
+
+## Task
+
+Each Track 5 case gives *K* observed frames of a traffic scene, two separate
+descriptions of what the target pedestrian and the vehicle do in the next event
+phase, and a horizon *N*. The system must render exactly *N* future frames.
+
+<p align="center">
+  <img src="assets/wts_near_miss.gif" width="100%" alt="WTS validation event 20230714_44_CY8_T1, overhead and vehicle views: two seconds of observed frames, then four seconds of ground-truth future as the pedestrian crosses in front of the turning vehicle">
+</p>
+
+**WTS `20230714_44_CY8_T1` (validation), overhead and vehicle views.** The
+observed frames end where the annotated *action* phase begins; the rest is the
+ground-truth future that a model has to generate from those frames and the two
+descriptions of that phase:
+
+| | Target-phase descriptions (model input) |
+|---|---|
+| Pedestrian | "… He noticed the vehicle and had a line of sight focused on his crossing destination. … the pedestrian moved slowly, preparing to cross immediately in front of or behind the moving vehicle. …" |
+| Vehicle | "The vehicle, positioned diagonally to the left in front of the pedestrian, is in close proximity to them. The pedestrian is visible within the vehicle's field of view. The vehicle is currently turning right at a speed of 15 km/h. …" |
+
+<p align="center">
+  <img src="assets/bdd_near_miss.gif" width="576" alt="BDD_PC_5K validation clip video5729, front dashcam: two seconds of observed frames, then four seconds of ground-truth future as a pedestrian crosses directly in front of the braking vehicle">
+</p>
+
+**BDD_PC_5K `video5729` (validation), front dashcam.** The observed frames end
+where the annotated *judgement* phase begins:
+
+| | Target-phase descriptions (model input) |
+|---|---|
+| Pedestrian | "… He is standing diagonally to the left in front of the vehicle, his body perpendicular to it and facing towards the right. He is closely watching the vehicle and is aware of its presence. … He is about to cross and is moving slowly. …" |
+| Vehicle | "The vehicle is currently decelerating, moving diagonally to the right in front of a pedestrian. It is positioned near the pedestrian and has a clear view of them. The vehicle is about to avoid a collision with emergency braking. Its speed is 5km/h. …" |
+
+<sub>Both clips are dataset ground truth from the validation splits; no model
+output is shown. WTS © Woven by Toyota, Inc.; the BDD_PC_5K video comes from
+BDD100K (© 2018 The Regents of the University of California). Shown for
+demonstration only.</sub>
+
+## Results
+
+Official evaluation server. The Final Score averages six normalized terms:
+2.5·PSNR, 100·SSIM, 100·(1 − LPIPS), 100·CLIP-S, 100 − FID and 100 − FVD/5.
+The full-test score is the second highest of the twelve teams in the July 24,
+2026 post-deadline Public leaderboard snapshot.
+
+| Test split | PSNR ↑ | SSIM ↑ | LPIPS ↓ | CLIP-S ↑ | FID ↓ | FVD ↓ | Final ↑ |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Public 50% subset | 19.0545 | 0.6146 | 0.2649 | 0.9391 | 27.6316 | 22.1615 | 74.0750 |
+| Full test set | 19.7271 | 0.6300 | 0.2487 | 0.9384 | 21.1641 | 19.4627 | **76.0385** |
+
+Controlled comparison on 240 held-out BDD_PC_5K validation cases, which the
+submitted model never saw in training. Every arm uses the same inference
+settings and changes one factor. These metrics come from public
+implementations, so they are not comparable with the server values above.
+
+| Arm | PSNR ↑ | SSIM ↑ | LPIPS ↓ | CLIP-I ↑ | FID ↓ |
+|---|---:|---:|---:|---:|---:|
+| Cosmos3-Super, frozen | 15.5831 | 0.5222 | 0.4370 | 0.9103 | 18.661 |
+| + generation-path LoRA (submitted) | 16.5564 | 0.5589 | 0.3932 | 0.9313 | 13.685 |
+| *Adapted model, conditioning text varied:* | | | | | |
+| Descriptions shuffled across cases | 16.4247 | 0.5562 | 0.3979 | 0.9278 | 14.125 |
+| Both descriptions removed | 16.4513 | 0.5562 | 0.3954 | 0.9309 | 13.510 |
+| Pedestrian description only | 16.5042 | 0.5572 | 0.3944 | 0.9309 | 13.674 |
+| Vehicle description only | 16.5259 | 0.5576 | 0.3940 | 0.9305 | 13.533 |
+| Both descriptions (submitted) | 16.5564 | 0.5589 | 0.3932 | 0.9313 | 13.685 |
+
+Paired over the 240 cases, the adapter raises PSNR by 0.9734 (95% CI
+[0.7951, 1.1516]) and is better in 78.8% of cases. The true descriptions beat
+another case's descriptions by 0.1317 PSNR (95% CI [0.0698, 0.1936]).
+
+## Method
+
+- **Backbone.** The public NVIDIA Cosmos3-Super world model stays frozen (64B
+  parameters).
+- **Adapter.** A rank-16 LoRA sits only in the attention projections of the
+  generation expert (`q/k/v/o_proj_moe_gen`): 39.85M trainable parameters,
+  0.062% of the backbone.
+- **Data.** 15,673 phase-level clips: WTS train+val overhead (2,609) and vehicle
+  view (913), and BDD_PC_5K train front dashcam (12,151). Each clip is 165
+  frames at 16 fps and 1280×720, and the target phase starts at frame 45.
+- **Text.** The official pedestrian and vehicle descriptions go into a fixed
+  prompt wrapper without rewriting.
+- **Inference.** 8 sampling steps, guidance 3.0, seed 0, one sample per case.
+
+## Reproduce
+
+### Layout
 
 ```
 cosmos/       NVIDIA Cosmos at the pinned revisions below, with our 5-file change applied
@@ -23,7 +115,7 @@ We added exactly two things to Cosmos: model-only checkpoint saving during
 training (`checkpoint/dcp.py`, `trainer/__init__.py`), and LoRA adapter loading
 at inference (`inference/*.py`).
 
-## Requirements
+### Requirements
 
 Inference peaked at 124,260 MiB of GPU memory, so it needs an H200-class card.
 Training needs 8 of them.
@@ -33,7 +125,7 @@ transformers 4.57.6, safetensors 0.7.0, FFmpeg 7.0.2.
 
 `ffmpeg` and `ffprobe` must be on `PATH` — the data builders shell out to them.
 
-## Setup
+### Setup
 
 ```bash
 sudo apt-get install -y --no-install-recommends curl ffmpeg git-lfs libx11-dev wget
@@ -76,13 +168,13 @@ Run the remaining commands from the repository root.
 which is the signal that the DCP conversion has not been run. The DCP files
 are derived from the pinned Hugging Face snapshot and are not redistributed.
 
-## Weights
+### Weights
 
 `model/c3super1680_lora.safetensors` — 79.8 MB, LoRA rank 16 / alpha 32, 512
 tensors, included in this repository. Its SHA-256 digest is recorded in
 `CHECKSUMS.sha256`.
 
-## Inference
+### Inference
 
 The test root is the official Track 5 test set, one directory per case:
 
@@ -115,12 +207,12 @@ Writes exactly the requested `N` frames per case as
 all 71 cases across 8 GPUs. `verify.py` checks the case set, contiguous names,
 frame counts, and the resolution of every PNG.
 
-## Data
+### Data
 
 WTS and BDD_PC_5K are obtained from the challenge organizers under their own
 terms; see the official [Track 5 page](https://www.aicitychallenge.org/2026-track5/)
 and [dataset-access page](https://www.aicitychallenge.org/ai-city-challenge-dataset-access/).
-This repository contains no challenge data.
+Apart from the short demonstration clips in `assets/`, this repository contains no challenge data.
 
 Set the three variables below to the dataset directories themselves (not their
 parent directory):
@@ -146,7 +238,7 @@ A WTS caption at `caption/train/<scenario>/overhead_view/x_caption.json`
 resolves its videos from `video/train/<scenario>/overhead_view/`, so the two
 trees must stay parallel.
 
-## Training
+### Training
 
 ```bash
 python -m prepare.wts --legacy-v1 --wts-root $WTS_ROOT --output-root data/wts
@@ -181,7 +273,7 @@ All hyperparameters sit at the top of `scripts/train.sh`, with defaults matching
 the submitted run. Extract the adapter from a checkpoint with
 `python scripts/export_lora.py --checkpoint <iter_000001680> --output lora.safetensors`.
 
-## Method
+### Method details
 
 Each phase becomes a 165-frame, 16 fps, 1280x720 clip whose first 45 frames are
 context. Every clip yields 19 windows of length 93 to 165, which varies the
@@ -210,7 +302,22 @@ This submission does not use PhysicalAI AV, a separate Reasoner/Grounder, manual
 prompt rewriting, test-set annotations, seed ensembling, or post-processing
 selected on the test set.
 
+## Citation
+
+```bibtex
+@inproceedings{lee2026generative,
+  title     = {Generative Traffic Video Forecasting with Paired Future Descriptions via Parameter-Efficient World Model Adaptation},
+  author    = {Lee, Jungyoon and Kim, Doeon and Kim, Seong-heum},
+  booktitle = {Proceedings of the European Conference on Computer Vision (ECCV) Workshops},
+  year      = {2026}
+}
+```
+
 ## License
 
 Our code is MIT (`LICENSE`). `cosmos/` comes from NVIDIA under OpenMDW-1.1
 (`NOTICE`, `cosmos/packages/cosmos3/LICENSE`).
+
+The clips in `assets/` are short excerpts of WTS (© Woven by Toyota, Inc.) and
+BDD100K (© 2018 The Regents of the University of California) videos, shown for
+demonstration only. They are not covered by the MIT license.
